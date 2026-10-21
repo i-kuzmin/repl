@@ -17,9 +17,6 @@ function! repl#executable() abort
   if !empty(get(g:, 'repl_command', ''))
     return g:repl_command
   endif
-  if executable('/Volumes/Machintosh/Users/igk/src/repl_v2/repl')
-    return './repl'
-  endif
   let l:bundled = s:bundled
   if executable(l:bundled)
     return l:bundled
