@@ -1327,7 +1327,7 @@ class CommandLineInterface
     case command
     when 'version'
       cmd_version
-    when 'ls'
+    when 'ls','ps'
       cmd_list argv
     when 'show'
       cmd_show argv
@@ -1339,7 +1339,7 @@ class CommandLineInterface
       cmd_send argv
     when 'notebook'
       cmd_notebook argv
-    when 'stop'
+    when 'stop','kill'
       cmd_stop argv
     when 'post'
       cmd_post argv
@@ -1406,15 +1406,15 @@ class CommandLineInterface
 
   def cmd_kernel argv
     raise "--socket doesn't apply to kernel" if @options[:socket]
-    options = {}
+    options = { daemon: true }
     parser = OptionParser.new do |o|
-      o.on('--prompt REGEX') { |v| options[:prompt] = Regexp.new(v) }
-      o.on('--name NAME') { |v| options[:name] = v }
       o.on('--[no-]caching') { |v| options[:caching] = v }
+      o.on('--name NAME') { |v| options[:name] = v }
       o.on('--output PATH') { |v| options[:output] = v }
+      o.on('--prompt REGEX') { |v| options[:prompt] = Regexp.new(v) }
+      o.on('-c', '--[no-]cursor') { |v| options[:hide_cursor] = v }
+      o.on('-d', '--[no-]daemon') { |v| options[:daemon] = v }
       o.on('-h', '--help') { options[:help] = true }
-      o.on('-c', '--cursor') { options[:hide_cursor] = false }
-      o.on('-d', '--daemon') { options[:daemon] = true }
     end
     cmd = parser.order(argv)
     cmd = ['bash'] if cmd.nil? || cmd.empty?
@@ -1431,8 +1431,9 @@ class CommandLineInterface
     server_options = options.slice(:hide_cursor, :caching)
     kernel_options = options.slice(:prompt, :output, :name)
 
-    return daemonize { |ready| run_kernel cmd, kernel_options, server_options, &ready } \
-      if options[:daemon]
+    return daemonize do |ready|
+      run_kernel cmd, kernel_options, server_options, &ready
+    end if options[:daemon]
     run_kernel cmd, kernel_options, server_options
   end
 
@@ -1458,7 +1459,7 @@ class CommandLineInterface
     end
 
     rd.close
-    Process.daemon(true)
+    Process.daemon(true) # true - keep current working dir
     begin
       yield -> { wr.write 'ok'; wr.close }
     rescue Exception => e
