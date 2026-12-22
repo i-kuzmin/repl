@@ -37,6 +37,19 @@ clear       every output block in the region is emptied: the answer between
             at the first line that is not a comment, exactly as `editor-send`
             reads it.
 
+Which kernel gets the region is read from the opening fence of its ``` block: >
+
+    ```python {name:some_name, cmd:.venv/bin/python -i}
+<
+`name` selects the kernel with that name; if none exists, one is started
+(`repl kernel -d`) with `cmd`, or with the fence type (`python`) when there is
+no `cmd`. Without a `name`, `cmd` (or the fence type) is compared with the
+command of the running kernels (equal, or one a prefix of the other on a word
+boundary); an exact match wins, several matches are an error (add a `name`),
+and no match starts a kernel. Starting is reported with |:messages|; the fence
+is never rewritten. A fence with nothing after the backticks, or no fence, uses
+g:repl_socket / the only kernel.
+
 ==============================================================================
 2. REGIONS                                                      *repl-regions*
 

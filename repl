@@ -112,6 +112,10 @@ class Server
     setup_signal_handlers
   end
 
+  def socket
+    Socket.new(@socket)
+  end
+
   def run
 	Log.info "Server started"
     cursor OFF
@@ -1228,7 +1232,8 @@ class CommandLineInterface
                               ('stdout'/'-', the default, or a file path)
         -c, --cursor          keep the cursor visible
         -d, --daemon          run in the background once the kernel has
-                              started (startup errors are still printed);
+                              started and print its hash (startup errors
+                              are still printed);
                               implies -c and discards
                               output and log unless --output/--logfile is set
         -h, --help            print this help
@@ -1441,7 +1446,7 @@ class CommandLineInterface
     kernel = Kernel.new(cmd, **kernel_options)
     return -1 unless kernel.start
     server = Server.new(kernel, **server_options)
-    yield if block_given?
+    yield server.socket if block_given?
     server.run
   end
 
@@ -1454,14 +1459,20 @@ class CommandLineInterface
       status = rd.read
       rd.close
       Process.wait pid
-      return 0 if status == 'ok'
+      if status.start_with?('ok:')
+        @out.puts status.delete_prefix('ok:')
+        return 0
+      end
       raise(status.empty? ? 'Kernel terminated' : status)
     end
 
     rd.close
     Process.daemon(true) # true - keep current working dir
     begin
-      yield -> { wr.write 'ok'; wr.close }
+      yield ->(socket) {
+        wr.write "ok:#{socket.prefix(Server::Socket.list)}"
+        wr.close
+      }
     rescue Exception => e
       wr.write e.message unless wr.closed?
       raise

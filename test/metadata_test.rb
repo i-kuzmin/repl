@@ -14,7 +14,7 @@ METADATA_BIN = File.expand_path('../repl', __dir__)
 describe 'kernel metadata and caching' do
   def start_kernel(*options)
     @server_pid = Process.spawn(
-      METADATA_BIN, 'kernel', '-c', '--output', File::NULL, *options,
+      METADATA_BIN, 'kernel', '--no-daemon', '-c', '--output', File::NULL, *options,
       'bash', '--norc', '--noprofile', '-i',
       in: File::NULL, out: File::NULL, err: File::NULL
     )

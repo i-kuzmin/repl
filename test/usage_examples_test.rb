@@ -17,7 +17,7 @@ describe 'README usage examples' do
     @server_in, @server_in_w = IO.pipe
     @server_out_r, @server_out_w = IO.pipe
     @server_pid = Process.spawn(
-      REPL_BIN, 'kernel', 'bash', '--norc', '--noprofile', '-i',
+      REPL_BIN, 'kernel', '--no-daemon', 'bash', '--norc', '--noprofile', '-i',
       in: @server_in, out: @server_out_w, err: @server_out_w
     )
     @server_in_w.close
@@ -225,7 +225,7 @@ describe 'kernel --output PATH' do
     @server_in, @server_in_w = IO.pipe
     @server_out_r, @server_out_w = IO.pipe
     @server_pid = Process.spawn(
-      REPL_BIN, 'kernel', '--output', @file.path, 'bash', '--norc', '--noprofile', '-i',
+      REPL_BIN, 'kernel', '--no-daemon', '--output', @file.path, 'bash', '--norc', '--noprofile', '-i',
       in: @server_in, out: @server_out_w, err: @server_out_w
     )
     @server_in_w.close

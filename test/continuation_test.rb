@@ -106,7 +106,7 @@ end
 describe 'multi-line commands over the socket' do
   before do
     @server_pid = Process.spawn(
-      REPL_BIN, 'kernel', 'bash', '--norc', '--noprofile', '-i',
+      REPL_BIN, 'kernel', '--no-daemon', 'bash', '--norc', '--noprofile', '-i',
       in: File::NULL, out: File::NULL, err: File::NULL
     )
     @socket = "/tmp/REPL.#{@server_pid}.sock"

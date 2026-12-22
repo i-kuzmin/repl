@@ -24,9 +24,12 @@ function! repl#executable() abort
   return 'repl'
 endfunction
 
-function! s:command(subcommand) abort
+" `socket` picks the kernel; when empty, b:repl_socket / g:repl_socket / the
+" only running kernel are used.
+function! s:command(subcommand, socket) abort
   let l:parts = [repl#executable()]
-  let l:socket = get(b:, 'repl_socket', get(g:, 'repl_socket', ''))
+  let l:socket = !empty(a:socket) ? a:socket
+        \ : get(b:, 'repl_socket', get(g:, 'repl_socket', ''))
   if !empty(l:socket)
     let l:parts += ['--socket', shellescape(l:socket)]
   endif
@@ -48,6 +51,140 @@ function! s:run(command, lines) abort
     return v:null
   endif
   return l:out
+endfunction
+
+" --- kernel selection -------------------------------------------------------
+"
+" The fence opening a block may say which kernel runs it:
+"     ```python {name:some_name, cmd:.venv/bin/python -i}
+" `name` is compared with the names of the running kernels, `cmd` (the fence
+" type when absent) with their commands. A name that no kernel has, or a
+" command that none matches, starts a kernel from `cmd`. Without a name, several
+" kernels matching the command is an error.
+
+function! s:log(message) abort
+  echomsg 'repl: ' . a:message
+endfunction
+
+" The fence line opening the block that contains line `lnum`, or 0.
+function! s:opening_fence(lnum) abort
+  let l:open = 0
+  for l:i in range(1, a:lnum)
+    if getline(l:i) =~# s:fence
+      let l:open = l:open == 0 ? l:i : 0
+    endif
+  endfor
+  return l:open
+endfunction
+
+" Split a fence line into its type and the {key:value, ...} attributes; the
+" kernel command is `cmd`, or the type when there is none.
+function! s:parse_fence(line) abort
+  let l:info = trim(substitute(a:line, s:fence, '', ''))
+  let l:type = matchstr(l:info, '^[^{[:space:]]*')
+  let l:attrs = {}
+  let l:body = matchstr(l:info, '{\zs.*\ze}\s*$')
+  for l:item in split(l:body, ',')
+    let l:key = trim(matchstr(l:item, '^[^:]*'))
+    if !empty(l:key)
+      let l:attrs[l:key] = trim(substitute(l:item, '^[^:]*:\?', '', ''))
+    endif
+  endfor
+  let l:cmd = get(l:attrs, 'cmd', '')
+  return {'cmd': empty(l:cmd) ? l:type : l:cmd, 'name': get(l:attrs, 'name', '')}
+endfunction
+
+" The running kernels as [{socket, name, cmd}]. Kernels that don't answer
+" (busy) are left out.
+function! s:kernels() abort
+  let l:exe = repl#executable()
+  let l:out = system(l:exe . ' ls --no-header -o socket')
+  if v:shell_error != 0
+    return []
+  endif
+  let l:kernels = []
+  for l:socket in split(l:out, "\n")
+    let l:info = system(l:exe . ' --socket ' . shellescape(l:socket) . ' get name cmd')
+    if v:shell_error != 0
+      continue
+    endif
+    call add(l:kernels, {'socket': l:socket,
+          \ 'name': matchstr(l:info, '\%(^\|\n\)name=\zs[^\n]*'),
+          \ 'cmd': matchstr(l:info, '\%(^\|\n\)cmd=\zs[^\n]*')})
+  endfor
+  return l:kernels
+endfunction
+
+" Does the kernel command match the fence command: equal, or one is a prefix
+" of the other on a word boundary ('bash' vs 'bash -sj').
+function! s:cmd_matches(fence, kernel) abort
+  let l:short = len(a:fence) < len(a:kernel) ? a:fence : a:kernel
+  let l:long = len(a:fence) < len(a:kernel) ? a:kernel : a:fence
+  return l:long[: len(l:short) - 1] ==# l:short && l:long[len(l:short)] =~# '\s'
+endfunction
+
+" Start a daemonized kernel running `cmd` (called `name` when given) and
+" return its socket, or v:null.
+function! s:start(cmd, name) abort
+  let l:before = map(s:kernels(), 'v:val.socket')
+  let l:parts = [repl#executable(), 'kernel', '-d']
+  if !empty(a:name)
+    let l:parts += ['--name', shellescape(a:name)]
+  endif
+  let l:out = system(join(l:parts, ' ') . ' ' . a:cmd)
+  if v:shell_error != 0
+    call s:error('cannot start "' . a:cmd . '": ' . substitute(l:out, '\n\+$', '', ''))
+    return v:null
+  endif
+  for l:kernel in s:kernels()
+    if index(l:before, l:kernel.socket) < 0
+      call s:log(printf('started kernel %s for "%s"%s', l:kernel.socket, a:cmd,
+            \ empty(a:name) ? '' : ' named ' . a:name))
+      return l:kernel.socket
+    endif
+  endfor
+  call s:error('started "' . a:cmd . '" but found no new kernel')
+  return v:null
+endfunction
+
+" The socket of the kernel the block around line `lnum` asks for: '' when it
+" asks for none (the default kernel is used), v:null when it can't be had.
+" A kernel that is not running yet is started from the fence.
+function! s:kernel_for(lnum) abort
+  let l:fence = s:opening_fence(a:lnum)
+  if l:fence == 0
+    return ''
+  endif
+  let l:want = s:parse_fence(getline(l:fence))
+  if empty(l:want.cmd) && empty(l:want.name)
+    return ''
+  endif
+  let l:kernels = s:kernels()
+
+  if !empty(l:want.name)
+    let l:found = filter(copy(l:kernels), 'v:val.name ==# l:want.name')
+    if !empty(l:found)
+      return l:found[0].socket
+    endif
+    if empty(l:want.cmd)
+      call s:error('no kernel named ' . l:want.name . ' and nothing to start')
+      return v:null
+    endif
+    return s:start(l:want.cmd, l:want.name)
+  endif
+
+  let l:exact = filter(copy(l:kernels), 'v:val.cmd ==# l:want.cmd')
+  let l:found = !empty(l:exact) ? l:exact
+        \ : filter(copy(l:kernels), 's:cmd_matches(l:want.cmd, v:val.cmd)')
+  if len(l:found) > 1
+    call s:error(printf('"%s" matches %d kernels (%s); add name: to the fence',
+          \ l:want.cmd, len(l:found), join(map(copy(l:found), 'v:val.socket'), ', ')))
+    return v:null
+  endif
+  if empty(l:found)
+    return s:start(l:want.cmd, '')
+  endif
+  return l:found[0].socket
 endfunction
 
 " --- regions ----------------------------------------------------------------
@@ -97,7 +234,11 @@ endfunction
 
 " Replace lines [first, last] with the answer of `repl notebook`.
 function! repl#send(first, last) abort
-  let l:out = s:run(s:command('notebook'), getline(a:first, a:last))
+  let l:socket = s:kernel_for(a:first)
+  if l:socket is v:null
+    return
+  endif
+  let l:out = s:run(s:command('notebook', l:socket), getline(a:first, a:last))
   if l:out is v:null
     return
   endif
@@ -125,12 +266,16 @@ endfunction
 " a command substitution, swallows the block and leaves a nested shell holding
 " the kernel, after which nothing answers any more.
 function! repl#post(first, last) abort
+  let l:socket = s:kernel_for(a:first)
+  if l:socket is v:null
+    return
+  endif
   let l:lines = filter(getline(a:first, a:last), 'v:val !~# s:fence')
   if empty(filter(copy(l:lines), 'v:val !~# ''^\s*$'''))
     call s:error('nothing to post')
     return
   endif
-  if s:run(s:command('post'), l:lines) is v:null
+  if s:run(s:command('post', l:socket), l:lines) is v:null
     return
   endif
   echo printf('repl: posted %d line%s', len(l:lines), len(l:lines) == 1 ? '' : 's')
